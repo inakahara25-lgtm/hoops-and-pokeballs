@@ -1,0 +1,146 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hoops &amp; Pokéballs</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Press+Start+2P&family=VT323&display=swap" rel="stylesheet">
+<style>
+:root{--ink:#10143a;--panel:#1d2760;--paper:#f3f4ff;--ball:#ff4d3d;--gold:#ffd23f;--muted:#9aa5d8;--px:"Press Start 2P",monospace}
+*{box-sizing:border-box}
+body{margin:0;background:var(--ink);color:var(--paper);font:22px/1.25 "VT323",monospace;min-height:100vh}
+main{max-width:980px;margin:0 auto;padding:28px 16px 60px}
+h1{font:clamp(1.1rem,4.5vw,2rem)/1.4 var(--px);margin:0 0 10px;text-shadow:4px 4px 0 #000}
+h1 b{color:var(--ball)}
+.sub{color:var(--muted);margin:0 0 18px;max-width:60ch}
+.box{border:4px solid #000;box-shadow:4px 4px 0 #000;background:var(--panel)}
+.tabs{display:flex;gap:10px;margin-bottom:14px;flex-wrap:wrap}
+button{font:12px/1.4 var(--px);cursor:pointer;border:4px solid #000;background:var(--panel);color:var(--paper);padding:9px 12px;box-shadow:4px 4px 0 #000}
+button:hover{background:#2b3a88}
+button:active{transform:translate(4px,4px);box-shadow:none}
+button[aria-pressed=true]{background:var(--gold);color:#000}
+input{width:100%;padding:12px;border:4px solid #000;background:#0a0d28;color:var(--paper);font:inherit;font-size:24px;border-radius:0}
+input:focus-visible,button:focus-visible{outline:4px solid var(--gold);outline-offset:2px}
+.chips{display:flex;gap:10px;flex-wrap:wrap;margin:14px 0 26px}
+.chips button,.near button{font-size:10px}
+.versus{display:grid;grid-template-columns:1fr minmax(260px,1.5fr) 1fr;gap:14px;align-items:center;padding:20px}
+.who{text-align:center}
+.frame{width:100%;max-width:176px;aspect-ratio:1;margin:0 auto;border:4px solid #000;background:#0a0d28;display:grid;place-items:center}
+.frame img{width:100%;height:100%;image-rendering:pixelated;object-fit:contain}
+.frame img.photo{image-rendering:auto;object-fit:cover;object-position:top}
+.who h2{font:12px/1.5 var(--px);margin:12px 0 4px}
+.who p{margin:0;color:var(--muted)}
+svg{width:100%;height:auto;display:block}
+.ring{fill:none;stroke:#3a4a9c;stroke-width:2}
+.axis{stroke:#3a4a9c;stroke-width:2}
+.lab{fill:var(--muted);font:8px var(--px)}
+.pa{fill:rgba(255,210,63,.35);stroke:var(--gold);stroke-width:4;stroke-linejoin:miter}
+.pb{fill:rgba(255,77,61,.35);stroke:var(--ball);stroke-width:4;stroke-linejoin:miter}
+.tbl{display:grid;grid-template-columns:1fr 1.6fr 1fr;text-align:center;margin-top:8px;row-gap:2px}
+.tbl .h{color:var(--muted);font-size:18px}.tbl .g{color:var(--gold)}.tbl .r{color:#ff8a7e}
+.dist{text-align:center;color:var(--muted);margin-top:8px;font-size:19px}
+h3{font:12px var(--px);margin:30px 0 12px}
+.near{display:flex;gap:10px;flex-wrap:wrap}
+.near button{display:flex;align-items:center;gap:8px}
+.near img{width:40px;height:40px;image-rendering:pixelated}
+@media(max-width:700px){.versus{grid-template-columns:1fr 1fr}.mid{grid-column:1/-1;order:3}}
+</style>
+</head>
+<body>
+<main>
+  <h1>Hoops &amp; <b>Pokéballs</b></h1>
+  <p class="sub" id="sub">Loading this season's stats. Search by player or by Pokémon.</p>
+  <div class="tabs" role="group" aria-label="Search mode">
+    <button data-mode="player" aria-pressed="true">Player to Pokémon</button>
+    <button data-mode="pokemon" aria-pressed="false">Pokémon to player</button>
+  </div>
+  <input id="q" type="search" placeholder="Search players, like Curry" aria-label="Search" autocomplete="off">
+  <div class="chips" id="chips" role="group" aria-label="Results"></div>
+  <section id="out" aria-live="polite"></section>
+</main>
+<script>
+const LABELS=["HP","Attack","Defense","Sp. Atk","Sp. Def","Speed"];
+const NBA=["MIN","PTS","REB+BLK","3PM","STL","AST"];
+const SPR=id=>`https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/${id}.png`;
+const HEAD=id=>`https://cdn.nba.com/headshots/nba/latest/1040x760/${id}.png`;
+const $=id=>document.getElementById(id);
+const esc=s=>s.replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const api=u=>fetch(u).then(r=>{if(!r.ok)throw new Error(r.status);return r.json()});
+let mode="player",subject=null,list=[],pick=0,timer;
+
+// Six-axis radar as plain SVG, HP at the top, clockwise. Always player (gold) vs Pokémon (red).
+function radar(a,b){
+  const cx=160,cy=150,R=100,pt=(i,v)=>{const t=-Math.PI/2+i*Math.PI/3;return[cx+R*v/100*Math.cos(t),cy+R*v/100*Math.sin(t)]};
+  const poly=v=>v.map((x,i)=>pt(i,x).map(n=>n.toFixed(1)).join(",")).join(" ");
+  const rings=[25,50,75,100].map(l=>`<polygon class="ring" points="${poly(Array(6).fill(l))}"/>`).join("");
+  const axes=LABELS.map((l,i)=>{const[x,y]=pt(i,100),[lx,ly]=pt(i,125);
+    const anchor=Math.abs(lx-cx)<5?"middle":lx>cx?"start":"end";
+    return `<line class="axis" x1="${cx}" y1="${cy}" x2="${x.toFixed(1)}" y2="${y.toFixed(1)}"/><text class="lab" x="${lx.toFixed(1)}" y="${(ly+4).toFixed(1)}" text-anchor="${anchor}">${l}</text>`}).join("");
+  return `<svg viewBox="0 0 320 300" shape-rendering="crispEdges" role="img" aria-label="Radar chart comparing the player and the Pokémon">${rings}${axes}
+    <polygon class="pa" points="${poly(a)}"/><polygon class="pb" points="${poly(b)}"/></svg>`;
+}
+
+async function search(){
+  try{
+    const res=await api((mode==="player"?"/api/players?q=":"/api/pokemon?q=")+encodeURIComponent($("q").value.trim()));
+    $("chips").innerHTML=res.map(p=>`<button data-id="${p.id}" aria-pressed="${!!subject&&subject.id===p.id}">${esc(p.name)}</button>`).join("")
+      ||"<span class='sub'>Nothing matches that search.</span>";
+    return res;
+  }catch{
+    $("chips").innerHTML="<span class='sub'>Stats are loading. Retrying...</span>";
+    setTimeout(search,3000); return [];
+  }
+}
+
+async function choose(id){
+  $("out").innerHTML="<p class='sub'>Finding matches...</p>";
+  try{
+    const r=await api((mode==="player"?"/api/match/":"/api/pokemon-match/")+id);
+    subject=mode==="player"?r.player:r.pokemon; list=r.matches; pick=0; render(); search();
+  }catch{$("out").innerHTML="<p class='sub'>Couldn't load that one. Try again.</p>"}
+}
+
+function render(){
+  const cur=list[pick], d=cur.distance;
+  const pl=mode==="player"?subject:cur.player, pk=mode==="player"?cur.pokemon:subject;
+  const rows=LABELS.map((l,i)=>`<span class="g">${pl.stats[i]}</span><span class="h">${NBA[i]}/${l}</span><span class="r">${pk.stats[i]}</span>`).join("");
+  const near=list.map((x,i)=>mode==="player"
+    ?`<button data-pick="${i}" aria-pressed="${i===pick}"><img src="${SPR(x.pokemon.id)}" alt="">${esc(x.pokemon.name)}</button>`
+    :`<button data-pick="${i}" aria-pressed="${i===pick}">${esc(x.player.name)}</button>`).join("");
+  $("out").innerHTML=`<div class="versus box">
+    <div class="who"><div class="frame"><img class="photo" src="${HEAD(pl.id)}" alt="" onerror="this.style.visibility='hidden'"></div>
+      <h2>${esc(pl.name)}</h2><p>${esc(pl.team||"")}</p></div>
+    <div class="mid">${radar(pl.pct,pk.pct)}<div class="tbl">${rows}</div>
+      <div class="dist">Gold is the player, red is the Pokémon. Chart shows percentile rank. Distance ${d.toFixed(1)} (lower is closer).</div></div>
+    <div class="who"><div class="frame"><img src="${SPR(pk.id)}" alt="${esc(pk.name)}" onerror="this.style.visibility='hidden'"></div>
+      <h2>${esc(pk.name)}</h2><p>#${pk.id}</p></div></div>
+    <h3>${mode==="player"?"Closest Pokémon":"Closest players"}</h3><div class="near">${near}</div>`;
+}
+
+async function start(){
+  const res=await search();
+  if(res.length)choose(res[0].id);
+}
+
+document.querySelector(".tabs").addEventListener("click",e=>{
+  const b=e.target.closest("button[data-mode]"); if(!b||b.dataset.mode===mode)return;
+  mode=b.dataset.mode; subject=null; list=[]; $("q").value=""; $("out").innerHTML="";
+  $("q").placeholder=mode==="player"?"Search players, like Curry":"Search Pokémon, like Pikachu";
+  document.querySelectorAll(".tabs button").forEach(x=>x.setAttribute("aria-pressed",x===b));
+  start();
+});
+$("q").addEventListener("input",()=>{clearTimeout(timer);timer=setTimeout(search,200)});
+$("chips").addEventListener("click",e=>{const b=e.target.closest("button[data-id]");if(b)choose(b.dataset.id)});
+$("out").addEventListener("click",e=>{const b=e.target.closest("button[data-pick]");if(b){pick=+b.dataset.pick;render()}});
+
+(async()=>{
+  try{
+    const m=await api("/api/meta");
+    $("sub").textContent=`Active NBA players, ${m.season} season (updated ${m.updated}${m.stale?", offline snapshot":""}). Search by player or by Pokémon.`;
+  }catch{}
+  start();
+})();
+</script>
+</body>
+</html>
